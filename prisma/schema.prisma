@@ -1,0 +1,156 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum FileStatus {
+  ENCRYPTED
+  PROCESSING
+  FAILED
+  DELETED
+}
+
+enum AuditAction {
+  USER_REGISTER
+  USER_LOGIN
+  USER_LOGOUT
+  USER_PASSWORD_CHANGE
+  USER_PASSWORD_RESET
+  USER_PROFILE_UPDATE
+  FILE_UPLOAD
+  FILE_DOWNLOAD
+  FILE_DELETE
+  FILE_RENAME
+  FILE_PREVIEW
+  SESSION_CREATE
+  SESSION_REVOKE
+}
+
+model User {
+  id                String      @id @default(uuid())
+  email             String      @unique
+  password          String
+  firstName         String      @map("first_name")
+  lastName          String      @map("last_name")
+  status            UserStatus  @default(ACTIVE)
+  emailVerified     Boolean     @default(false) @map("email_verified")
+  emailVerifyToken  String?     @map("email_verify_token")
+  passwordResetToken String?    @map("password_reset_token")
+  passwordResetExpiry DateTime? @map("password_reset_expiry")
+  storageUsed       BigInt      @default(0) @map("storage_used")
+  storageLimit      BigInt      @default(5368709120) @map("storage_limit") // 5GB default
+  createdAt         DateTime    @default(now()) @map("created_at")
+  updatedAt         DateTime    @updatedAt @map("updated_at")
+  lastLoginAt       DateTime?   @map("last_login_at")
+
+  files          File[]
+  refreshTokens  RefreshToken[]
+  sessions       UserSession[]
+  auditLogs      AuditLog[]
+
+  @@map("users")
+}
+
+model File {
+  id              String      @id @default(uuid())
+  userId          String      @map("user_id")
+  originalName    String      @map("original_name")
+  encryptedName   String      @unique @map("encrypted_name")
+  mimeType        String      @map("mime_type")
+  originalSize    BigInt      @map("original_size")
+  encryptedSize   BigInt      @map("encrypted_size")
+  storagePath     String      @map("storage_path")
+  status          FileStatus  @default(PROCESSING)
+  checksum        String?     // SHA-256 hash of original file
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  encryptionMeta  EncryptionMetadata?
+
+  @@index([userId])
+  @@index([userId, status])
+  @@index([originalName])
+  @@index([createdAt])
+  @@map("files")
+}
+
+model EncryptionMetadata {
+  id              String   @id @default(uuid())
+  fileId          String   @unique @map("file_id")
+  encryptionKey   String   @map("encryption_key")    // Encrypted with master key
+  iv              String                              // Initialization vector (hex)
+  algorithm       String   @default("aes-256-cbc")
+  keyLength       Int      @default(256) @map("key_length")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  file            File     @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@map("encryption_metadata")
+}
+
+model RefreshToken {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  token       String   @unique
+  expiresAt   DateTime @map("expires_at")
+  revoked     Boolean  @default(false)
+  revokedAt   DateTime? @map("revoked_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  userAgent   String?  @map("user_agent")
+  ipAddress   String?  @map("ip_address")
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model UserSession {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  userAgent   String?  @map("user_agent")
+  ipAddress   String?  @map("ip_address")
+  isActive    Boolean  @default(true) @map("is_active")
+  lastActiveAt DateTime @default(now()) @map("last_active_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  expiresAt   DateTime @map("expires_at")
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, isActive])
+  @@map("user_sessions")
+}
+
+model AuditLog {
+  id          String      @id @default(uuid())
+  userId      String?     @map("user_id")
+  action      AuditAction
+  resource    String?     // e.g., "file", "user"
+  resourceId  String?     @map("resource_id")
+  details     String?     // JSON string with additional details
+  ipAddress   String?     @map("ip_address")
+  userAgent   String?     @map("user_agent")
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  user        User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+  @@index([userId, action])
+  @@map("audit_logs")
+}
